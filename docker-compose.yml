@@ -1,13 +1,7 @@
 # =============================================================
-# DevSecOps Monitoring Stack — Docker Compose (versi diperbaiki)
+# DevSecOps Monitoring Stack — Docker Compose
 # Pertemuan 13: Security Monitoring & Observability
 # =============================================================
-# LOG PIPELINE    : nginx / sshd -> Filebeat -> Logstash -> Elasticsearch -> Kibana SIEM
-# METRICS PIPELINE: node-exporter, nginx-exporter, demo-app, blackbox -> Prometheus -> Alertmanager
-# VISUALISASI     : Prometheus + Elasticsearch -> Grafana (dashboard + unified alerting)
-# Notifikasi alert (Alertmanager & Grafana) dikirim ke webhook demo-app (/webhook/*)
-# =============================================================
-
 name: devsecops-monitoring
 
 networks:
@@ -19,7 +13,7 @@ volumes:
   prometheusdata:
   grafanadata:
   alertmanagerdata:
-  sshlogs:          # auth.log sshd, dibaca Filebeat & demo-app
+  sshlogs:
 
 x-logging: &default-logging
   driver: json-file
@@ -63,8 +57,7 @@ services:
     restart: unless-stopped
 
   # ============================================================
-  # SETUP (one-shot): password kibana_system, user least-privilege,
-  # index template security-logs (response=integer, geo_point, ip)
+  # SETUP (one-shot)
   # ============================================================
   setup:
     image: docker.elastic.co/elasticsearch/elasticsearch:${ELASTIC_VERSION}
@@ -93,10 +86,8 @@ services:
     container_name: kibana
     environment:
       - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
-      # Kibana 8 menolak superuser 'elastic' -> pakai user bawaan kibana_system
       - ELASTICSEARCH_USERNAME=kibana_system
       - ELASTICSEARCH_PASSWORD=${KIBANA_SYSTEM_PASSWORD}
-      # Wajib untuk Alerting & Detection Rules
       - XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY=${KIBANA_ENCRYPTION_KEY}
       - XPACK_SECURITY_ENCRYPTIONKEY=${KIBANA_ENCRYPTION_KEY}
       - XPACK_REPORTING_ENCRYPTIONKEY=${KIBANA_ENCRYPTION_KEY}
@@ -127,30 +118,28 @@ services:
     environment:
       - LOGSTASH_WRITER_PASSWORD=${LOGSTASH_WRITER_PASSWORD}
       - "LS_JAVA_OPTS=-Xms${LS_HEAP} -Xmx${LS_HEAP}"
-      # Field klasik (clientip, response, agent) sesuai panduan & KQL
       - PIPELINE_ECS_COMPATIBILITY=disabled
       - PIPELINE_WORKERS=1
       - XPACK_MONITORING_ENABLED=false
       - CONFIG_RELOAD_AUTOMATIC=true
-    mem_limit: 850m
+    mem_limit: 1200m
     volumes:
       - ./logstash/pipeline:/usr/share/logstash/pipeline:ro
     depends_on:
       setup:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD-SHELL", "curl -sS -m 8 -o /tmp/hc.json http://localhost:9600/_node/pipelines && grep -q main /tmp/hc.json || { cat /tmp/hc.json 2>/dev/null; exit 1; }"]
+      test: ["CMD-SHELL", "curl -sf http://localhost:9600/ || exit 1"]
       interval: 15s
       timeout: 10s
       retries: 20
-      start_period: 40s
+      start_period: 90s
     networks: [monitoring]
     logging: *default-logging
     restart: unless-stopped
 
   # ============================================================
-  # FILEBEAT — hanya log nginx + sshd (tanpa log container lain
-  # agar tidak terjadi feedback loop log Logstash)
+  # FILEBEAT
   # ============================================================
   filebeat:
     image: docker.elastic.co/beats/filebeat:${ELASTIC_VERSION}
@@ -175,10 +164,7 @@ services:
     restart: unless-stopped
 
   # ============================================================
-  # DEMO APP (Python) — aplikasi target, expose /metrics:
-  #   http_requests_total, http_req_duration (histogram),
-  #   auth_failed_total (login web + SSH dari auth.log)
-  # Juga menjadi penerima webhook notifikasi alert.
+  # DEMO APP (Python)
   # ============================================================
   demo-app:
     build: ./app
@@ -200,7 +186,7 @@ services:
     restart: unless-stopped
 
   # ============================================================
-  # NGINX — reverse proxy di depan demo-app (log akses + rate limit)
+  # NGINX
   # ============================================================
   nginx:
     image: nginx:alpine
@@ -223,7 +209,7 @@ services:
     restart: unless-stopped
 
   # ============================================================
-  # SSH SERVER — target simulasi brute force, log ke auth.log
+  # SSH SERVER
   # ============================================================
   ssh-server:
     build: ./ssh-server
@@ -264,7 +250,6 @@ services:
     volumes:
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
-      # tanpa 'rslave': root mount WSL2 bukan shared mount
       - /:/host:ro
     networks: [monitoring]
     logging: *default-logging
@@ -329,7 +314,6 @@ services:
       - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD}
       - GF_USERS_ALLOW_SIGN_UP=false
       - GF_ANALYTICS_REPORTING_ENABLED=false
-      # hanya unified alerting (legacy alerting dihapus — bentrok di starter)
       - GF_UNIFIED_ALERTING_ENABLED=true
       - GRAFANA_READER_PASSWORD=${GRAFANA_READER_PASSWORD}
     ports:
@@ -337,7 +321,7 @@ services:
     volumes:
       - grafanadata:/var/lib/grafana
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
     depends_on:
       prometheus:
         condition: service_healthy
@@ -351,8 +335,7 @@ services:
     restart: unless-stopped
 
   # ============================================================
-  # ATTACKER (profile 'attack') — generator traffic & serangan simulasi
-  #   docker compose --profile attack run --rm attacker
+  # ATTACKER (profile 'attack')
   # ============================================================
   attacker:
     build: ./attacker

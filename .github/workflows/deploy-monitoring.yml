@@ -2,13 +2,6 @@
 # Deploy & Verify Security Monitoring Stack
 # Pertemuan 13 — CI/CD (bonus)
 # =============================================================
-# Perbaikan dari starter:
-#  - deploy & verify dalam SATU job/runner (starter: job terpisah -> verify
-#    mengecek localhost runner lain yang kosong)
-#  - promtool dipanggil dengan --entrypoint (starter: "unexpected promtool")
-#  - tanpa kredensial hardcoded: .env dibuat dari .env.example + secret acak
-#  - cek ES memvalidasi jumlah dokumen > 0 (starter hanya cek HTTP 200)
-# =============================================================
 name: Deploy with Security Monitoring
 
 on:
@@ -66,6 +59,7 @@ jobs:
           done
           key=$(openssl rand -hex 32); echo "::add-mask::$key"
           sed -i "s|^KIBANA_ENCRYPTION_KEY=.*|KIBANA_ENCRYPTION_KEY=$key|" .env
+          sed -i "s|^LS_HEAP=.*|LS_HEAP=512m|" .env
           ! grep -q CHANGE_ME_ .env
 
       - name: Kernel setting untuk Elasticsearch
@@ -141,9 +135,6 @@ jobs:
         run: |
           set -a; . ./.env; set +a
           bash scripts/kibana-setup.sh
-          # TODO: setelah detection rule dibuat, aktifkan cek berikut:
-          # curl -s -u "elastic:$ELASTIC_PASSWORD" "localhost:5601/api/detection_engine/rules/_find?per_page=50" \
-          #   | jq -e '[.data[] | select(.enabled)] | length >= 1'
 
       - name: Dump logs on failure
         if: failure()

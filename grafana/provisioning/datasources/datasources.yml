@@ -1,6 +1,3 @@
-# =============================================================
-# Grafana Datasource Provisioning
-# =============================================================
 apiVersion: 1
 
 datasources:
@@ -21,8 +18,6 @@ datasources:
     uid: elasticsearch_ds
     url: http://elasticsearch:9200
     editable: false
-    # user read-only (dibuat oleh container setup); password dari env,
-    # bukan hardcoded seperti di starter
     basicAuth: true
     basicAuthUser: grafana_reader
     secureJsonData:
